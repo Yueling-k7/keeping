@@ -1,8 +1,10 @@
 package com.example.moneytracker
 
 import retrofit2.http.Body
+import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.POST
+import retrofit2.http.Path
 
 // ---------- 通用 ----------
 data class PingResponse(val code: Int, val msg: String)
@@ -38,6 +40,37 @@ data class MeResponse(
     val user: UserDto
 )
 
+// ---------- 账户 ----------
+data class AccountDto(
+    val id: Int,
+    val name: String,
+    val type: String,
+    val initial_balance: Double,
+    val icon: String
+)
+
+data class AccountListResponse(
+    val code: Int,
+    val data: List<AccountDto>
+)
+
+data class AccountCreateRequest(
+    val name: String,
+    val type: String,
+    val initial_balance: Double = 0.0,
+    val icon: String = ""
+)
+
+data class AccountCreateResponse(
+    val code: Int,
+    val data: AccountDto
+)
+
+data class SimpleResponse(
+    val code: Int,
+    val msg: String
+)
+
 // ---------- /api/test-db ----------
 data class TestDbResponse(
     val code: Int,
@@ -66,4 +99,14 @@ interface ApiService {
 
     @GET("/api/me")
     suspend fun me(): MeResponse
+
+    // 账户
+    @GET("/api/accounts")
+    suspend fun listAccounts(): AccountListResponse
+
+    @POST("/api/accounts")
+    suspend fun createAccount(@Body body: AccountCreateRequest): AccountCreateResponse
+
+    @DELETE("/api/accounts/{id}")
+    suspend fun deleteAccount(@Path("id") id: Int): SimpleResponse
 }
