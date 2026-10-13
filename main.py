@@ -315,3 +315,126 @@ def delete_transaction(
     db.delete(t)
     db.commit()
     return {"code": 0, "msg": "已删除"}
+
+# ---------- 统计相关 ----------
+from datetime import date as date_type
+from calendar import monthrange
+
+
+def get_month_range(month_str: str):
+    """month_str 格式 2026-10，返回该月第一天和最后一天"""
+    year, m = map(int, month_str.split("-"))
+    first_day = date_type(year, m, 1)
+    last_day = date_type(year, m, monthrange(year, m)[1])
+    return first_day, last_day
+
+
+@app.get("/api/stats/summary")
+def stats_summary(
+    month: str,  # 格式 2026-10
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    first_day, last_day = get_month_range(month)
+
+    base = db.query(Transaction).filter(
+        Transaction.user_id == user.id,
+        Transaction.trans_date >= first_day,
+        Transaction.trans_date <= last_day,
+    )
+
+    income = base.filter(Transaction.type == 2).with_entities(
+        sqlfunc.coalesce(sqlfunc.sum(Transaction.amount), 0)
+    ).scalar()
+
+    expense = base.filter(Transaction.type == 1).with_entities(
+        sqlfunc.coalesce(sqlfunc.sum(Transaction.amount), 0)
+    ).scalar()
+
+    return {
+        "code": 0,
+        "data": {
+            "month": month,
+            "income": round(float(income), 2),
+            "expense": round(float(expense), 2),
+            "balance": round(float(income) - float(expense), 2),
+        },
+    }
+
+
+@app.get("/api/stats/by-category")
+def stats_by_category(
+    month: str,
+    type: int = 1,  # 1支出 2收入
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    first_day, last_day = get_month_range(month)
+
+    rows = (
+        db.query(
+            Transaction.category,
+            sqlfunc.sum(Transaction.amount).label("total"),
+        )
+        .filter(
+            Transaction.user_id == user.id,
+            Transaction.type == type,
+            Transaction.trans_date >= first_day,
+            Transaction.trans_date <= last_day,
+        )
+        .group_by(Transaction.category)
+        .order_by(sqlfunc.sum(Transaction.amount).desc())
+        .all()
+    )
+
+    return {
+        "code": 0,
+        "data": [
+            {"category": r.category, "amount": round(float(r.total), 2)}
+            for r in rows
+        ],
+    }
+
+
+@app.get("/api/stats/trend")
+def stats_trend(
+    months: int = 6,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    """最近 N 个月的收支"""
+    today = date_type.today()
+    result = []
+
+    for i in range(months - 1, -1, -1):
+        # 从当前月往前推
+        year = today.year
+        m = today.month - i
+        while m <= 0:
+            m += 12
+            year -= 1
+        month_str = f"{year:04d}-{m:02d}"
+
+        first_day, last_day = get_month_range(month_str)
+
+        base = db.query(Transaction).filter(
+            Transaction.user_id == user.id,
+            Transaction.trans_date >= first_day,
+            Transaction.trans_date <= last_day,
+        )
+
+        income = base.filter(Transaction.type == 2).with_entities(
+            sqlfunc.coalesce(sqlfunc.sum(Transaction.amount), 0)
+        ).scalar()
+
+        expense = base.filter(Transaction.type == 1).with_entities(
+            sqlfunc.coalesce(sqlfunc.sum(Transaction.amount), 0)
+        ).scalar()
+
+        result.append({
+            "month": month_str,
+            "income": round(float(income), 2),
+            "expense": round(float(expense), 2),
+        })
+
+    return {"code": 0, "data": result}
