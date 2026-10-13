@@ -95,3 +95,76 @@ def login(body: LoginBody, db: Session = Depends(get_db)):
 @app.get("/api/me")
 def me(user: User = Depends(current_user)):
     return {"code": 0, "user": user_to_dict(user)}
+
+# ---------- 账户相关 ----------
+from pydantic import BaseModel as PydanticBaseModel
+from typing import Optional
+from models import Account
+
+
+class AccountCreate(PydanticBaseModel):
+    name: str
+    type: str
+    initial_balance: float = 0
+    icon: str = ""
+
+
+def account_to_dict(a: Account) -> dict:
+    return {
+        "id": a.id,
+        "name": a.name,
+        "type": a.type,
+        "initial_balance": float(a.initial_balance),
+        "icon": a.icon,
+    }
+
+
+@app.post("/api/accounts")
+def create_account(
+    body: AccountCreate,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    acc = Account(
+        user_id=user.id,
+        name=body.name,
+        type=body.type,
+        initial_balance=body.initial_balance,
+        icon=body.icon,
+    )
+    db.add(acc)
+    db.commit()
+    db.refresh(acc)
+    return {"code": 0, "data": account_to_dict(acc)}
+
+
+@app.get("/api/accounts")
+def list_accounts(
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    accounts = (
+        db.query(Account)
+        .filter(Account.user_id == user.id)
+        .order_by(Account.id.desc())
+        .all()
+    )
+    return {"code": 0, "data": [account_to_dict(a) for a in accounts]}
+
+
+@app.delete("/api/accounts/{account_id}")
+def delete_account(
+    account_id: int,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    acc = (
+        db.query(Account)
+        .filter(Account.id == account_id, Account.user_id == user.id)
+        .first()
+    )
+    if not acc:
+        raise HTTPException(404, "账户不存在")
+    db.delete(acc)
+    db.commit()
+    return {"code": 0, "msg": "已删除"}
