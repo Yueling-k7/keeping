@@ -5,6 +5,7 @@ import retrofit2.http.DELETE
 import retrofit2.http.GET
 import retrofit2.http.POST
 import retrofit2.http.Path
+import retrofit2.http.Query
 
 // ---------- 通用 ----------
 data class PingResponse(val code: Int, val msg: String)
@@ -71,6 +72,38 @@ data class SimpleResponse(
     val msg: String
 )
 
+// ---------- 交易 ----------
+data class TransactionDto(
+    val id: Int,
+    val type: Int,
+    val amount: Double,
+    val account_id: Int,
+    val to_account_id: Int?,
+    val category: String,
+    val remark: String,
+    val trans_date: String
+)
+
+data class TransactionListResponse(
+    val code: Int,
+    val data: List<TransactionDto>
+)
+
+data class TransactionCreateRequest(
+    val type: Int,
+    val amount: Double,
+    val account_id: Int,
+    val to_account_id: Int? = null,
+    val category: String,
+    val remark: String = "",
+    val trans_date: String
+)
+
+data class TransactionCreateResponse(
+    val code: Int,
+    val data: TransactionDto
+)
+
 // ---------- /api/test-db ----------
 data class TestDbResponse(
     val code: Int,
@@ -109,4 +142,18 @@ interface ApiService {
 
     @DELETE("/api/accounts/{id}")
     suspend fun deleteAccount(@Path("id") id: Int): SimpleResponse
+
+    // 交易
+    @GET("/api/transactions")
+    suspend fun listTransactions(
+        @Query("account_id") accountId: Int? = null
+    ): TransactionListResponse
+
+    @POST("/api/transactions")
+    suspend fun createTransaction(
+        @Body body: TransactionCreateRequest
+    ): TransactionCreateResponse
+
+    @DELETE("/api/transactions/{id}")
+    suspend fun deleteTransaction(@Path("id") id: Int): SimpleResponse
 }

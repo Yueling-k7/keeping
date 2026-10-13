@@ -20,6 +20,9 @@ import com.example.moneytracker.ui.theme.MoneyTrackerTheme
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -71,8 +74,24 @@ fun AppNav(modifier: Modifier = Modifier) {
                         popUpTo("home") { inclusive = true }
                     }
                 },
-                onAddAccount = { nav.navigate("addAccount") }
+                onAddAccount = { nav.navigate("addAccount") },
+                onAddTransaction = { nav.navigate("addTransaction") }
             )
+        }
+        composable("addAccount") {
+            AddAccountScreen(
+                onSuccess = { nav.popBackStack() },
+                onBack = { nav.popBackStack() }
+            )
+        }
+        composable("addTransaction") {
+            AddTransactionScreen(
+                onSuccess = { nav.popBackStack() },
+                onBack = { nav.popBackStack() }
+            )
+        }
+        composable("transactions") {
+            TransactionListScreen(onBack = { nav.popBackStack() })
         }
         composable("addAccount") {
             AddAccountScreen(
@@ -263,7 +282,8 @@ fun RegisterScreen(
 @Composable
 fun HomeScreen(
     onLogout: () -> Unit,
-    onAddAccount: () -> Unit
+    onAddAccount: () -> Unit,
+    onAddTransaction: () -> Unit
 ) {
     var user by remember { mutableStateOf<UserDto?>(null) }
     var accounts by remember { mutableStateOf<List<AccountDto>>(emptyList()) }
@@ -352,14 +372,25 @@ fun HomeScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Button(
+                onClick = onAddTransaction,
+                modifier = Modifier.weight(1f)
+            ) {
+                Text("+ 记一笔")
+            }
+            OutlinedButton(
                 onClick = onAddAccount,
                 modifier = Modifier.weight(1f)
             ) {
-                Text("+ 添加账户")
+                Text("+ 账户")
             }
-            OutlinedButton(onClick = onLogout) {
-                Text("退出")
-            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(
+            onClick = onLogout,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text("退出登录")
         }
     }
 }
@@ -485,6 +516,246 @@ fun AddAccountScreen(
         if (message.isNotEmpty()) {
             Spacer(Modifier.height(12.dp))
             Text(message, color = MaterialTheme.colorScheme.error)
+        }
+    }
+}
+// ==================== 记一笔页 ====================
+@Composable
+fun AddTransactionScreen(
+    onSuccess: () -> Unit,
+    onBack: () -> Unit
+) {
+    var type by remember { mutableStateOf(1) }          // 1支出 2收入 3转账
+    var amount by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf("餐饮") }
+    var remark by remember { mutableStateOf("") }
+    var accountId by remember { mutableStateOf<Int?>(null) }
+    var toAccountId by remember { mutableStateOf<Int?>(null) }
+    var accounts by remember { mutableStateOf<List<AccountDto>>(emptyList()) }
+    var message by remember { mutableStateOf("") }
+    var loading by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    val categories = when (type) {
+        1 -> listOf("餐饮", "交通", "购物", "娱乐", "居住", "医疗", "其他")
+        2 -> listOf("工资", "奖金", "红包", "退款", "其他")
+        else -> listOf("转账")
+    }
+
+    LaunchedEffect(Unit) {
+        try {
+            val res = RetrofitClient.api.listAccounts()
+            accounts = res.data
+            if (accounts.isNotEmpty()) {
+                accountId = accounts.first().id
+                if (accounts.size > 1) toAccountId = accounts[1].id
+            }
+        } catch (e: Exception) {
+            message = "加载账户失败: ${e.message}"
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp)
+            .verticalScroll(rememberScrollState()),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text("记一笔", style = MaterialTheme.typography.headlineMedium)
+        Spacer(Modifier.height(16.dp))
+
+        // 类型切换
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(selected = type == 1, onClick = { type = 1; category = "餐饮" }, label = { Text("支出") })
+            FilterChip(selected = type == 2, onClick = { type = 2; category = "工资" }, label = { Text("收入") })
+            FilterChip(selected = type == 3, onClick = { type = 3; category = "转账" }, label = { Text("转账") })
+        }
+        Spacer(Modifier.height(12.dp))
+
+        OutlinedTextField(
+            value = amount,
+            onValueChange = { amount = it },
+            label = { Text("金额") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(12.dp))
+
+        // 账户选择
+        Text("账户", modifier = Modifier.align(Alignment.Start))
+        Spacer(Modifier.height(4.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            accounts.forEach { acc ->
+                FilterChip(
+                    selected = accountId == acc.id,
+                    onClick = { accountId = acc.id },
+                    label = { Text("${acc.icon} ${acc.name}") }
+                )
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+
+        // 转账时显示目标账户
+        if (type == 3) {
+            Text("转入账户", modifier = Modifier.align(Alignment.Start))
+            Spacer(Modifier.height(4.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                accounts.filter { it.id != accountId }.forEach { acc ->
+                    FilterChip(
+                        selected = toAccountId == acc.id,
+                        onClick = { toAccountId = acc.id },
+                        label = { Text("${acc.icon} ${acc.name}") }
+                    )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+
+        // 分类
+        Text("分类", modifier = Modifier.align(Alignment.Start))
+        Spacer(Modifier.height(4.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            categories.forEach { cat ->
+                FilterChip(
+                    selected = category == cat,
+                    onClick = { category = cat },
+                    label = { Text(cat) }
+                )
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+
+        OutlinedTextField(
+            value = remark,
+            onValueChange = { remark = it },
+            label = { Text("备注（可选）") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Spacer(Modifier.height(24.dp))
+
+        Button(
+            onClick = {
+                val amt = amount.toDoubleOrNull()
+                if (amt == null || amt <= 0) {
+                    message = "请输入有效金额"
+                    return@Button
+                }
+                if (accountId == null) {
+                    message = "请选择账户"
+                    return@Button
+                }
+                loading = true
+                message = ""
+                scope.launch {
+                    try {
+                        RetrofitClient.api.createTransaction(
+                            TransactionCreateRequest(
+                                type = type,
+                                amount = amt,
+                                account_id = accountId!!,
+                                to_account_id = if (type == 3) toAccountId else null,
+                                category = category,
+                                remark = remark,
+                                trans_date = java.time.LocalDate.now().toString()
+                            )
+                        )
+                        onSuccess()
+                    } catch (e: Exception) {
+                        message = "保存失败: ${e.message}"
+                    } finally {
+                        loading = false
+                    }
+                }
+            },
+            enabled = !loading,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(if (loading) "保存中..." else "保存")
+        }
+
+        Spacer(Modifier.height(12.dp))
+        TextButton(onClick = onBack) { Text("取消") }
+
+        if (message.isNotEmpty()) {
+            Spacer(Modifier.height(12.dp))
+            Text(message, color = MaterialTheme.colorScheme.error)
+        }
+    }
+}
+// ==================== 交易列表页 ====================
+@Composable
+fun TransactionListScreen(onBack: () -> Unit) {
+    var transactions by remember { mutableStateOf<List<TransactionDto>>(emptyList()) }
+    var message by remember { mutableStateOf("加载中...") }
+    val scope = rememberCoroutineScope()
+
+    suspend fun load() {
+        try {
+            val res = RetrofitClient.api.listTransactions()
+            transactions = res.data
+            message = ""
+        } catch (e: Exception) {
+            message = "加载失败: ${e.message}"
+        }
+    }
+
+    LaunchedEffect(Unit) { load() }
+
+    Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onBack) { Text("← 返回") }
+            Text("交易记录", style = MaterialTheme.typography.headlineSmall)
+        }
+        Spacer(Modifier.height(12.dp))
+
+        if (message.isNotEmpty()) {
+            Text(message, color = MaterialTheme.colorScheme.error)
+        }
+
+        LazyColumn(modifier = Modifier.weight(1f)) {
+            items(transactions) { t ->
+                Card(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            when (t.type) {
+                                1 -> "支出"
+                                2 -> "收入"
+                                else -> "转账"
+                            },
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(t.category, style = MaterialTheme.typography.bodyLarge)
+                            if (t.remark.isNotEmpty()) {
+                                Text(t.remark, style = MaterialTheme.typography.bodySmall)
+                            }
+                            Text(t.trans_date, style = MaterialTheme.typography.bodySmall)
+                        }
+                        Text(
+                            when (t.type) {
+                                1 -> "-¥${"%.2f".format(t.amount)}"
+                                2 -> "+¥${"%.2f".format(t.amount)}"
+                                else -> "↔¥${"%.2f".format(t.amount)}"
+                            },
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = when (t.type) {
+                                1 -> MaterialTheme.colorScheme.error
+                                2 -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.onSurface
+                            }
+                        )
+                    }
+                }
+            }
         }
     }
 }
