@@ -156,4 +156,50 @@ interface ApiService {
 
     @DELETE("/api/transactions/{id}")
     suspend fun deleteTransaction(@Path("id") id: Int): SimpleResponse
+
+    // 统计
+    @GET("/api/stats/summary")
+    suspend fun statsSummary(@Query("month") month: String): SummaryResponse
+
+    @GET("/api/stats/by-category")
+    suspend fun statsByCategory(
+        @Query("month") month: String,
+        @Query("type") type: Int = 1
+    ): CategoryStatResponse
+
+    @GET("/api/stats/trend")
+    suspend fun statsTrend(@Query("months") months: Int = 6): TrendResponse
 }
+// ---------- 统计 ----------
+data class SummaryDto(
+    val month: String,
+    val income: Double,
+    val expense: Double,
+    val balance: Double
+)
+
+data class SummaryResponse(
+    val code: Int,
+    val data: SummaryDto
+)
+
+data class CategoryStatDto(
+    val category: String,
+    val amount: Double
+)
+
+data class CategoryStatResponse(
+    val code: Int,
+    val data: List<CategoryStatDto>
+)
+
+data class TrendItemDto(
+    val month: String,
+    val income: Double,
+    val expense: Double
+)
+
+data class TrendResponse(
+    val code: Int,
+    val data: List<TrendItemDto>
+)

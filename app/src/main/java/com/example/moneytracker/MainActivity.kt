@@ -23,6 +23,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -75,7 +80,8 @@ fun AppNav(modifier: Modifier = Modifier) {
                     }
                 },
                 onAddAccount = { nav.navigate("addAccount") },
-                onAddTransaction = { nav.navigate("addTransaction") }
+                onAddTransaction = { nav.navigate("addTransaction") },
+                onStats = { nav.navigate("stats") }
             )
         }
         composable("addAccount") {
@@ -98,6 +104,9 @@ fun AppNav(modifier: Modifier = Modifier) {
                 onSuccess = { nav.popBackStack() },
                 onBack = { nav.popBackStack() }
             )
+        }
+        composable("stats") {
+            StatsScreen(onBack = { nav.popBackStack() })
         }
     }
 }
@@ -283,7 +292,8 @@ fun RegisterScreen(
 fun HomeScreen(
     onLogout: () -> Unit,
     onAddAccount: () -> Unit,
-    onAddTransaction: () -> Unit
+    onAddTransaction: () -> Unit,
+    onStats: () ->Unit
 ) {
     var user by remember { mutableStateOf<UserDto?>(null) }
     var accounts by remember { mutableStateOf<List<AccountDto>>(emptyList()) }
@@ -386,11 +396,22 @@ fun HomeScreen(
         }
 
         Spacer(Modifier.height(8.dp))
-        OutlinedButton(
-            onClick = onLogout,
-            modifier = Modifier.fillMaxWidth()
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text("退出登录")
+            OutlinedButton(
+                onClick = onStats,
+                modifier = Modifier.weight(1f)
+            ) {
+                Text("📊 统计")
+            }
+            OutlinedButton(
+                onClick = onLogout,
+                modifier = Modifier.weight(1f)
+            ) {
+                Text("退出登录")
+            }
         }
     }
 }
@@ -755,6 +776,226 @@ fun TransactionListScreen(onBack: () -> Unit) {
                         )
                     }
                 }
+            }
+        }
+    }
+}
+
+// ==================== 统计页 ====================
+@Composable
+fun StatsScreen(onBack: () -> Unit) {
+    var month by remember {
+        mutableStateOf(java.time.LocalDate.now().let {
+            "%04d-%02d".format(it.year, it.monthValue)
+        })
+    }
+    var summary by remember { mutableStateOf<SummaryDto?>(null) }
+    var categories by remember { mutableStateOf<List<CategoryStatDto>>(emptyList()) }
+    var trend by remember { mutableStateOf<List<TrendItemDto>>(emptyList()) }
+    var message by remember { mutableStateOf("加载中...") }
+    val scope = rememberCoroutineScope()
+
+    suspend fun load() {
+        message = "加载中..."
+        try {
+            summary = RetrofitClient.api.statsSummary(month).data
+            categories = RetrofitClient.api.statsByCategory(month, 1).data
+            trend = RetrofitClient.api.statsTrend(6).data
+            message = ""
+        } catch (e: Exception) {
+            message = "加载失败: ${e.message}"
+        }
+    }
+
+    LaunchedEffect(month) { load() }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp)
+            .verticalScroll(rememberScrollState())
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onBack) { Text("← 返回") }
+            Text("统计", style = MaterialTheme.typography.headlineSmall)
+        }
+        Spacer(Modifier.height(12.dp))
+
+        // 月份选择
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = {
+                // 上一月
+                val parts = month.split("-")
+                var y = parts[0].toInt()
+                var m = parts[1].toInt() - 1
+                if (m <= 0) { m = 12; y -= 1 }
+                month = "%04d-%02d".format(y, m)
+            }) { Text("◀") }
+
+            Text(month, style = MaterialTheme.typography.titleLarge)
+
+            TextButton(onClick = {
+                val parts = month.split("-")
+                var y = parts[0].toInt()
+                var m = parts[1].toInt() + 1
+                if (m > 12) { m = 1; y += 1 }
+                month = "%04d-%02d".format(y, m)
+            }) { Text("▶") }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        if (message.isNotEmpty()) {
+            Text(message, color = MaterialTheme.colorScheme.error)
+        }
+
+        // 月度汇总
+        summary?.let { s ->
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text("本月概览", style = MaterialTheme.typography.labelLarge)
+                    Spacer(Modifier.height(8.dp))
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("收入", style = MaterialTheme.typography.labelSmall)
+                            Text(
+                                "¥${"%.2f".format(s.income)}",
+                                color = MaterialTheme.colorScheme.primary,
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("支出", style = MaterialTheme.typography.labelSmall)
+                            Text(
+                                "¥${"%.2f".format(s.expense)}",
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("结余", style = MaterialTheme.typography.labelSmall)
+                            Text(
+                                "¥${"%.2f".format(s.balance)}",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        // 分类统计柱状图
+        if (categories.isNotEmpty()) {
+            Text("分类支出", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(8.dp))
+            CategoryBarChart(categories)
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        // 趋势柱状图
+        if (trend.isNotEmpty()) {
+            Text("近 6 个月趋势", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(8.dp))
+            TrendBarChart(trend)
+        }
+    }
+}
+// ==================== 分类柱状图 ====================
+@Composable
+fun CategoryBarChart(data: List<CategoryStatDto>) {
+    val maxAmount = data.maxOfOrNull { it.amount } ?: 1.0
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        data.forEach { item ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    item.category,
+                    modifier = Modifier.width(60.dp),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(24.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(
+                                if (maxAmount > 0) (item.amount / maxAmount).toFloat() else 0f
+                            )
+                            .background(MaterialTheme.colorScheme.primary)
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "¥${"%.0f".format(item.amount)}",
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.width(60.dp)
+                )
+            }
+        }
+    }
+}
+
+// ==================== 趋势柱状图 ====================
+@Composable
+fun TrendBarChart(data: List<TrendItemDto>) {
+    val maxAmount = data.maxOfOrNull { maxOf(it.income, it.expense) } ?: 1.0
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(160.dp)
+            .padding(8.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.Bottom
+    ) {
+        data.forEach { item ->
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.weight(1f)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.Bottom,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    // 收入柱
+                    Box(
+                        modifier = Modifier
+                            .width(10.dp)
+                            .height(
+                                if (maxAmount > 0)
+                                    ((item.income / maxAmount) * 100).dp
+                                else 0.dp
+                            )
+                            .background(MaterialTheme.colorScheme.primary)
+                    )
+                    // 支出柱
+                    Box(
+                        modifier = Modifier
+                            .width(10.dp)
+                            .height(
+                                if (maxAmount > 0)
+                                    ((item.expense / maxAmount) * 100).dp
+                                else 0.dp
+                            )
+                            .background(MaterialTheme.colorScheme.error)
+                    )
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    item.month.substring(5),  // 只显示月份
+                    style = MaterialTheme.typography.labelSmall
+                )
             }
         }
     }
