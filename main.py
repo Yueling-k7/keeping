@@ -149,7 +149,49 @@ def list_accounts(
         .order_by(Account.id.desc())
         .all()
     )
-    return {"code": 0, "data": [account_to_dict(a) for a in accounts]}
+    result = []
+    for a in accounts:
+        # 收入（type=2，进这个账户）
+        income = db.query(sqlfunc.coalesce(sqlfunc.sum(Transaction.amount), 0)).filter(
+            Transaction.user_id == user.id,
+            Transaction.type == 2,
+            Transaction.account_id == a.id,
+        ).scalar()
+
+        # 支出（type=1，出这个账户）
+        expense = db.query(sqlfunc.coalesce(sqlfunc.sum(Transaction.amount), 0)).filter(
+            Transaction.user_id == user.id,
+            Transaction.type == 1,
+            Transaction.account_id == a.id,
+        ).scalar()
+
+        # 转入（type=3，转到这个账户）
+        transfer_in = db.query(sqlfunc.coalesce(sqlfunc.sum(Transaction.amount), 0)).filter(
+            Transaction.user_id == user.id,
+            Transaction.type == 3,
+            Transaction.to_account_id == a.id,
+        ).scalar()
+
+        # 转出（type=3，从这个账户转出）
+        transfer_out = db.query(sqlfunc.coalesce(sqlfunc.sum(Transaction.amount), 0)).filter(
+            Transaction.user_id == user.id,
+            Transaction.type == 3,
+            Transaction.account_id == a.id,
+        ).scalar()
+
+        balance = (
+            float(a.initial_balance)
+            + float(income)
+            - float(expense)
+            + float(transfer_in)
+            - float(transfer_out)
+        )
+
+        d = account_to_dict(a)
+        d["initial_balance"] = round(balance, 2)   # 直接覆盖成"当前余额"
+        result.append(d)
+
+    return {"code": 0, "data": result}
 
 
 @app.delete("/api/accounts/{account_id}")
@@ -166,5 +208,110 @@ def delete_account(
     if not acc:
         raise HTTPException(404, "账户不存在")
     db.delete(acc)
+    db.commit()
+    return {"code": 0, "msg": "已删除"}
+
+# ---------- 交易相关 ----------
+from datetime import date
+from sqlalchemy import func as sqlfunc
+from models import Transaction
+
+
+class TransactionCreate(PydanticBaseModel):
+    type: int                       # 1支出 2收入 3转账
+    amount: float
+    account_id: int
+    to_account_id: Optional[int] = None
+    category: str
+    remark: str = ""
+    trans_date: date
+
+
+def transaction_to_dict(t: Transaction) -> dict:
+    return {
+        "id": t.id,
+        "type": t.type,
+        "amount": float(t.amount),
+        "account_id": t.account_id,
+        "to_account_id": t.to_account_id,
+        "category": t.category,
+        "remark": t.remark,
+        "trans_date": t.trans_date.isoformat(),
+    }
+
+
+@app.post("/api/transactions")
+def create_transaction(
+    body: TransactionCreate,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    if body.type not in (1, 2, 3):
+        raise HTTPException(400, "type 必须是 1、2、3")
+    if body.amount <= 0:
+        raise HTTPException(400, "金额必须大于 0")
+    if body.type == 3 and not body.to_account_id:
+        raise HTTPException(400, "转账必须指定目标账户")
+
+    # 验证账户属于当前用户
+    acc = db.query(Account).filter(
+        Account.id == body.account_id, Account.user_id == user.id
+    ).first()
+    if not acc:
+        raise HTTPException(404, "账户不存在")
+
+    if body.type == 3:
+        to_acc = db.query(Account).filter(
+            Account.id == body.to_account_id, Account.user_id == user.id
+        ).first()
+        if not to_acc:
+            raise HTTPException(404, "目标账户不存在")
+        if to_acc.id == acc.id:
+            raise HTTPException(400, "转出和转入不能是同一账户")
+
+    t = Transaction(
+        user_id=user.id,
+        type=body.type,
+        amount=body.amount,
+        account_id=body.account_id,
+        to_account_id=body.to_account_id,
+        category=body.category,
+        remark=body.remark,
+        trans_date=body.trans_date,
+    )
+    db.add(t)
+    db.commit()
+    db.refresh(t)
+    return {"code": 0, "data": transaction_to_dict(t)}
+
+
+@app.get("/api/transactions")
+def list_transactions(
+    account_id: Optional[int] = None,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    q = db.query(Transaction).filter(Transaction.user_id == user.id)
+    if account_id:
+        q = q.filter(
+            (Transaction.account_id == account_id)
+            | (Transaction.to_account_id == account_id)
+        )
+    rows = q.order_by(Transaction.trans_date.desc(), Transaction.id.desc()).all()
+    return {"code": 0, "data": [transaction_to_dict(t) for t in rows]}
+
+
+@app.delete("/api/transactions/{trans_id}")
+def delete_transaction(
+    trans_id: int,
+    user: User = Depends(current_user),
+    db: Session = Depends(get_db),
+):
+    t = db.query(Transaction).filter(
+        Transaction.id == trans_id, Transaction.user_id == user.id
+    ).first()
+    if not t:
+        raise HTTPException(404, "交易不存在")
+    db.delete(t)
     db.commit()
     return {"code": 0, "msg": "已删除"}
